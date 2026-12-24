@@ -24,6 +24,8 @@ CMakeUserPresets.json
 # ---------------------------------------------------------------------------
 artifacts/
 .ccache/
+# Downloaded CI artifacts kept locally for verification
+ci_verification/
 
 # ---------------------------------------------------------------------------
 # Python / virtualenv
