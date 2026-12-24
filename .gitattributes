@@ -1,0 +1,15 @@
+# Normalize line endings: the repository is consumed by a Linux CI runner,
+# so the files must be stored with LF endings.
+* text=auto eol=lf
+
+# Binary files (must never be line-ending converted)
+*.elf binary
+*.bin binary
+*.hex binary
+*.o   binary
+*.obj binary
+*.png binary
+*.jpg binary
+*.gif binary
+*.pdf binary
+*.svd binary

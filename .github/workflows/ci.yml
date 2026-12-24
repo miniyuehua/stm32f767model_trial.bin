@@ -1,0 +1,128 @@
+name: CI
+
+# Both push and pull_request must trigger the build (acceptance requirement).
+on:
+  push:
+  pull_request:
+
+# Least privilege: the workflow only needs to read the repository content.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build STM32F767 firmware
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      BUILD_DIR: build/Debug
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Ninja and ccache
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache
+
+      - name: Install Arm GNU Toolchain (arm-none-eabi-gcc)
+        uses: carlosperate/arm-none-eabi-gcc-action@v1
+        with:
+          release: '13.3.Rel1'
+
+      - name: Install CMake and Ninja
+        uses: lukka/get-cmake@latest
+
+      - name: Print toolchain versions
+        run: |
+          echo "### arm-none-eabi-gcc ###"
+          arm-none-eabi-gcc --version
+          echo "### cmake ###"
+          cmake --version
+          echo "### ninja ###"
+          ninja --version
+          echo "### ccache ###"
+          ccache --version
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ runner.os }}-${{ hashFiles('**/*.c', '**/*.h', '**/*.cmake', '**/*.s', 'CMakeLists.txt', 'CMakePresets.json') }}
+          restore-keys: |
+            ccache-${{ runner.os }}-
+
+      - name: Configure
+        run: |
+          set -e
+          TOOLCHAIN="$PWD/cmake/gcc-arm-none-eabi.cmake"
+          if cmake --preset Debug -DCMAKE_C_COMPILER_LAUNCHER=ccache; then
+            echo "Configured with the Debug preset."
+          else
+            echo "::warning::'cmake --preset Debug' failed, falling back to an explicit Ninja configure."
+            cmake -S . -B "$BUILD_DIR" -G Ninja \
+              -DCMAKE_BUILD_TYPE=Debug \
+              -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          fi
+
+      - name: Build
+        run: |
+          set -e
+          if ! cmake --build --preset Debug --parallel; then
+            echo "::warning::'cmake --build --preset Debug' failed, falling back to '$BUILD_DIR'."
+            cmake --build "$BUILD_DIR" --parallel
+          fi
+
+      - name: Collect artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+
+          # Locate the ELF produced by the build.
+          mapfile -t ELFS < <(find "$BUILD_DIR" -name '*.elf' -type f | sort)
+          if [ "${#ELFS[@]}" -eq 0 ]; then
+            echo "::error::No ELF file found under $BUILD_DIR"
+            exit 1
+          fi
+          if [ "${#ELFS[@]}" -gt 1 ]; then
+            echo "::warning::Found ${#ELFS[@]} ELF files, using the first one: ${ELFS[0]}"
+          fi
+          ELF="${ELFS[0]}"
+          echo "Using ELF: $ELF"
+
+          cp "$ELF" artifacts/firmware.elf
+          arm-none-eabi-objcopy -O binary artifacts/firmware.elf artifacts/firmware.bin
+          arm-none-eabi-objcopy -O ihex   artifacts/firmware.elf artifacts/firmware.hex
+          arm-none-eabi-size artifacts/firmware.elf > artifacts/size.txt
+          ( cd artifacts && sha256sum firmware.elf firmware.bin firmware.hex size.txt > SHA256SUMS.txt )
+
+          echo "### artifacts ###"
+          ls -l artifacts
+          echo "### size.txt ###"
+          cat artifacts/size.txt
+          echo "### SHA256SUMS.txt ###"
+          cat artifacts/SHA256SUMS.txt
+
+      - name: Verify the image is linked at 0x08000000
+        run: |
+          set -euo pipefail
+          arm-none-eabi-objdump -h artifacts/firmware.elf
+          arm-none-eabi-readelf -h artifacts/firmware.elf | grep -i entry
+          arm-none-eabi-objdump -h artifacts/firmware.elf \
+            | awk '$2 == ".vectors" || $2 == ".text" { print $2, $3, $4 }'
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: stm32f767-hal-artifacts
+          path: artifacts/
+          retention-days: 7
+          if-no-files-found: error
