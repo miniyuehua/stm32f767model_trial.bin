@@ -129,3 +129,7 @@ python tools/rtt_monitor.py --timestamp
 ## 许可证
 
 驱动与中间件遵循其各自目录下的 LICENSE 文件（STMicroelectronics BSD-3-Clause、SEGGER MicroBSD）。
+
+## CI trigger test
+
+Validates that the `pull_request` event runs the workflow.
